@@ -277,6 +277,16 @@
   .bonus-rows td.num{text-align:right;white-space:nowrap;font-weight:700;}
   .bonus-rows .how{display:block;font-size:11.5px;color:var(--ink-soft);margin-top:2px;}
   .bonus-note{font-size:11.5px;color:var(--ink-soft);margin-top:8px;line-height:1.6;}
+  .bn-card{border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin-top:6px;font-size:12.5px;line-height:1.55;background:#fcfcfb;}
+  .bn-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline;}
+  .bn-top span{min-width:0;overflow-wrap:anywhere;}
+  .bn-top b{white-space:nowrap;}
+  .bn-line{margin-top:3px;color:var(--ink);overflow-wrap:anywhere;}
+  .bn-egg{display:block;padding:4px 0 2px 8px;border-left:2px solid var(--line);}
+  .bn-sub{font-size:11.5px;color:var(--ink-soft);}
+  .bn-tag{display:inline-block;font-size:11px;padding:0 6px;margin-left:6px;border-radius:9px;border:1px solid currentColor;}
+  .bn-tag.ok{color:#2f7a3a;} .bn-tag.ng{color:#666;}
+  .bn-none{font-size:12px;color:var(--ink-soft);padding:6px 0;}
   .bonus-box details{margin-top:8px;font-size:12.5px;}
   .bonus-box details summary{cursor:pointer;color:var(--ink-soft);}
   .bonus-det{width:100%;border-collapse:collapse;margin-top:6px;}
@@ -2166,7 +2176,8 @@ function renderStats(){
   }
 }
 
-// ===== 🎁 ボーナスの計算（1〜12月・請求書の日付で数える・金額は税込）=====
+// ===== 🎁 ボーナスの計算（1〜12月・請求書の日付で数える・金額は税抜）=====
+//  ※金額はすべて税抜
 //  採卵：採卵の請求書（過剰排卵・還流回収・胚凍結・新鮮胚処理の行がある請求書）の合計の半額
 //        （その請求書に移植料・超音波の行があれば、そこは下のきまりで別に数える）
 //  移植：受精卵移植料の行 × （1回の移植料 − YTガン代2,000円）、受精卵代は入れない
@@ -2181,37 +2192,56 @@ async function bonusLoadCalves(){
   try { const sn = await get(ref(rtdb, `data/${SHARED_UID}/calves`)); bonusCalves = sn.exists() ? parseMaybe(sn.val()) : []; bonusCalvesErr = ''; }
   catch(e){ bonusCalves = null; bonusCalvesErr = '繁殖管理の子牛の記録を読めませんでした'; }
 }
-const taxIn = (amt, it) => it.taxCat === 'free' ? amt : Math.round(amt * 1.1);
+const taxIn = (amt, it) => amt;   // ★ 12/20：ボーナスは税抜で計算する（消費税は足さない）
 function bonusCalc(year){
   const y = String(year), R = { col: { n: 0, amt: 0, list: [] }, et: { n: 0, amt: 0, list: [] }, us: { n: 0, amt: 0, list: [] }, calf: { n: 0, still: 0, amt: 0, list: [] } };
+  const nm = it => String(it.name).split('\n')[0];
+  const subs = it => String(it.name).split('\n').slice(1).map(l => l.trim()).filter(Boolean);
   (store.invoices || []).filter(inv => String(inv.invDate || '').slice(0, 4) === y).forEach(inv => {
     const items = (inv.items || []).filter(it => it && it.name);
-    const nm = it => String(it.name).split('\n')[0];
     const lineIn = it => taxIn((Number(it.qty) || 0) * (Number(it.price) || 0), it);
+    const head = { d: inv.invDate, no: inv.invNo || '', who: inv.clientName || '' };
     let other = 0;
+    // 移植：この請求書の移植料の行と、受精卵の行（どの牛にどの胚を入れたか）
+    const etLines = items.filter(it => BONUS_ET_RE.test(nm(it)) && !/^受精卵（/.test(nm(it)));
+    if(etLines.length){
+      let n = 0, a = 0, free = 0; const fees = [];
+      etLines.forEach(it => { const q = Number(it.qty) || 0, pr = Number(it.price) || 0, x = taxIn(q * Math.max(0, pr - BONUS.ytGun), it);
+        if(pr > BONUS.ytGun){ n += q; fees.push(`${q}回 × (¥${yen(pr)}−¥${yen(BONUS.ytGun)})`); } else free += q;   // 移植料0円（受胎しなかった試験卵など）は回数に入れない
+        a += x; other += lineIn(it); });
+      const eggs = items.filter(it => /^受精卵（/.test(nm(it))).map(it => {
+        const m = nm(it), sb = subs(it);
+        return { work: it.date || '', kind: (m.match(/新鮮胚|凍結胚|培養胚（試験卵）|培養胚/) || [''])[0], rank: (m.match(/[ABＡＢ]ランク/) || [''])[0],
+          preg: (m.match(/受胎[○〇×✕]/) || [''])[0], dame: /ダメもと/.test(m), qty: Number(it.qty) || 0,
+          pair: (sb.find(l => /^ドナー：/.test(l) || (/×/.test(l) && !/^(胚番号|移植牛)：/.test(l))) || (m.match(/([^\s\u3000（）=＝]+)[\s\u3000]*[×✕][\s\u3000]*([^\s\u3000（）]+)/) || [''])[0]).replace(/^ドナー：/, '').replace(/[\s\u3000]*種雄牛：/, '×').replace(/^.*?[ABＡＢ]ランク[\s\u3000]*/, ''),
+          no: ((sb.find(l => /^胚番号：/.test(l)) || '').replace(/^胚番号：/, '')), cow: ((sb.find(l => /^移植牛：/.test(l)) || '').replace(/^移植牛：/, '')) };
+      });
+      const loose = etLines.flatMap(it => subs(it).map(l => (l.match(/[0-9０-９]{10}/) || [])[0]).filter(Boolean));   // 移植料の行にだけ書いてある移植牛
+      R.et.n += n; R.et.amt += a;
+      R.et.list.push({ ...head, a, n, free, fees, eggs, loose, work: etLines.map(it => it.date).filter(Boolean)[0] || '' });
+    }
     items.forEach(it => {
-      const q = Number(it.qty) || 0, pr = Number(it.price) || 0;
-      if(BONUS_ET_RE.test(nm(it)) && !/^受精卵（/.test(nm(it))){
-        const a = taxIn(q * Math.max(0, pr - BONUS.ytGun), it);
-        // 受胎しなかった試験卵など移植料0円の行は回数に入れない
-        if(pr > BONUS.ytGun) R.et.n += q; R.et.amt += a; R.et.list.push({ d: inv.invDate, who: inv.clientName, what: `${nm(it)} ${q}回 × (¥${yen(pr)}−¥${yen(BONUS.ytGun)})`, a });
-        other += lineIn(it);
-      } else if(BONUS_US_RE.test(nm(it))){
-        const a = lineIn(it);
-        R.us.n += q; R.us.amt += a; R.us.list.push({ d: inv.invDate, who: inv.clientName, what: `${nm(it)} ${q}${it.unit || ''}`, a });
-        other += a;
-      }
+      if(!BONUS_US_RE.test(nm(it))) return;
+      const a = lineIn(it), q = Number(it.qty) || 0;
+      R.us.n += q; R.us.amt += a; other += a;
+      R.us.list.push({ ...head, a, work: it.date || '', what: nm(it).replace(/^超音波検査代/, '').replace(/^（(.*)）$/, '$1') || '超音波検査', q, unit: it.unit || '', price: Number(it.price) || 0, ids: subs(it) });
     });
     if(items.some(it => BONUS_COL_RE.test(nm(it)))){
-      const tot = Number(inv.total) || invTotal(items), a = Math.round(Math.max(0, tot - other) / 2);
-      R.col.n++; R.col.amt += a; R.col.list.push({ d: inv.invDate, who: inv.clientName, what: `No.${inv.invNo || ''} ${inv.subject || ''}（¥${yen(tot - other)} の半額）`, a });
+      const tot = items.reduce((t, it) => t + (Number(it.qty) || 0) * (Number(it.price) || 0), 0), base = Math.max(0, tot - other), a = Math.round(base / 2);
+      const qOf = re => items.filter(it => re.test(nm(it)) && (Number(it.price) || 0) > 0).reduce((t, it) => t + (Number(it.qty) || 0), 0);
+      const flush = items.find(it => /還流回収|検卵/.test(nm(it))), sov = items.find(it => /過剰排卵/.test(nm(it)));
+      const donor = [flush, sov].filter(Boolean).flatMap(subs).map(l => (l.match(/^ドナー：(.+?)(（|$)/) || [])[1]).filter(Boolean)[0] || ((inv.subject || '').match(/採卵（(.+?)）/) || [])[1] || '';
+      const rec = flush ? (subs(flush).join(' ').match(/回収(\d+)個/) || [])[1] : '';
+      R.col.n++; R.col.amt += a;
+      R.col.list.push({ ...head, a, base, tot, work: (flush || sov || {}).date || '', donor, rec, frz: qOf(/胚凍結|凍結処理/), fresh: qOf(/新鮮胚処理/), subject: inv.subject || '' });
     }
   });
   (bonusCalves || []).forEach(c => {
     if(!c || String(c.dob || '').slice(0, 4) !== y || !(c.insemType === 'et' || c.embryoNo)) return;
     const still = String(c.deathMemo || '').includes('死産') || (!!c.deathDate && String(c.memo || '').includes('死産'));
+    const x = { d: c.dob, tag: c.earTagId || '', nid: c.nationalId || '', sex: c.sex || '', donor: c.donor || '', sire: c.sire || '', no: c.embryoNo || '', dam: c.damId || '', breed: c.breed || '', dead: !still && (c.deathDate || c.status === 'dead') ? (c.deathMemo || '死亡') : '', a: BONUS.perCalf };
     if(still){ R.calf.still++; return; }
-    R.calf.n++; R.calf.list.push({ d: c.dob, who: c.earTagId || c.nationalId || '', what: `${c.damId || ''}の子 ${c.sex || ''}${c.donor ? '（' + c.donor + '×' + (c.sire || '') + '）' : ''}`, a: BONUS.perCalf });
+    R.calf.n++; R.calf.list.push(x);
   });
   R.calf.amt = R.calf.n * BONUS.perCalf;
   R.total = R.col.amt + R.et.amt + R.us.amt + R.calf.amt;
@@ -2223,23 +2253,38 @@ function renderBonus(){
   if(!window._bonusYear) window._bonusYear = def;
   const years = new Set([def, now.getFullYear(), now.getFullYear() - 1]);
   (store.invoices || []).forEach(inv => { const y = +String(inv.invDate || '').slice(0, 4); if(y) years.add(y); });
-  const Y = window._bonusYear, R = bonusCalc(Y);
-  const row = (label, how, amt) => `<tr><td>${label}<span class="how">${how}</span></td><td class="num">¥${yen(amt)}</td></tr>`;
-  const det = L => L.filter(x => x.a).sort((a, b) => String(a.d).localeCompare(String(b.d))).map(x => `<tr><td style="white-space:nowrap;padding-right:6px;">${escapeHtml(String(x.d || '').slice(5).replace('-', '/'))}</td><td>${escapeHtml(x.who || '')}　${escapeHtml(x.what)}</td><td class="num">¥${yen(x.a)}</td></tr>`).join('');
+  const Y = window._bonusYear, R = bonusCalc(Y), E = escapeHtml;
+  const md = d => { d = String(d || ''); const m = d.match(/^\d{4}-(\d{2})-(\d{2})/); if(m) return `${+m[1]}/${+m[2]}`; const w = d.match(/^R\d+\/(\d+)\/(\d+)/); return w ? `${w[1]}/${w[2]}` : d; };
+  const open = window._bonusOpen || (window._bonusOpen = {});
+  const row = (k, label, how, amt) => `<tr onclick="window._bonusOpen['${k}']=!window._bonusOpen['${k}'];renderBonus()" style="cursor:pointer;"><td>${label} <span style="color:var(--ink-soft);font-size:12px;">${open[k] ? '▾ 閉じる' : '▸ 中身'}</span><span class="how">${how}</span></td><td class="num">¥${yen(amt)}</td></tr>${open[k] ? `<tr><td colspan="2" style="border-top:none;padding:0 0 8px;">${body(k)}</td></tr>` : ''}`;
+  const card = (top, amt, lines) => `<div class="bn-card"><div class="bn-top"><span>${top}</span><b>¥${yen(amt)}</b></div>${lines.filter(Boolean).map(l => `<div class="bn-line">${l}</div>`).join('')}</div>`;
+  const tag = t => t ? `<span class="bn-tag ${/[○〇]/.test(t) ? 'ok' : 'ng'}">${E(t)}</span>` : '';
+  const byDate = L => L.slice().sort((a, b) => String(a.d).localeCompare(String(b.d)));
+  const body = k => {
+    if(k === 'col') return R.col.list.length ? byDate(R.col.list).map(x => card(`${E(md(x.work || x.d))}　<b>${E(x.donor || '（ドナー不明）')}</b>　${E(x.who)}`, x.a, [
+      [x.rec ? `回収${E(x.rec)}個` : '', x.frz ? `凍結${x.frz}個` : '', x.fresh ? `新鮮胚${x.fresh}個` : ''].filter(Boolean).join('・'),
+      `No.${E(x.no)}　請求額（税抜）¥${yen(x.base)}${x.base !== x.tot ? `（移植料・超音波を除く）` : ''} の半額`])).join('') : '<div class="bn-none">この年の採卵の請求書はありません</div>';
+    if(k === 'et') return R.et.list.length ? byDate(R.et.list).map(x => card(`${E(md(x.work || x.d))}　<b>${E(x.who)}</b>　No.${E(x.no)}`, x.a, [
+      `移植料 ${E(x.fees.join('、') || '0回')}${x.free ? `　（移植料なし ${x.free}回）` : ''}`,
+      ...x.eggs.map(g => `<span class="bn-egg">${g.work ? E(md(g.work)) + '　' : ''}${E([g.kind, g.rank].filter(Boolean).join(' '))}${g.qty > 1 ? ` ${g.qty}個` : ''}　${E(g.pair)}${g.dame ? '（ダメもと）' : ''}${tag(g.preg)}${g.no ? `<br><span class="bn-sub">胚番号 ${E(g.no)}</span>` : ''}${g.cow ? `<br><span class="bn-sub">移植牛 ${E(g.cow)}</span>` : ''}</span>`),
+      x.loose.length ? `<span class="bn-sub">移植牛 ${E(x.loose.join('、'))}</span>` : '', !x.eggs.length && !x.loose.length ? '<span class="bn-sub">（この請求書には受精卵の行がありません）</span>' : ''])).join('') : '<div class="bn-none">この年の移植料の請求はありません</div>';
+    if(k === 'us') return R.us.list.length ? byDate(R.us.list).map(x => card(`${E(md(x.work || x.d))}　<b>${E(x.what)}</b>　${E(x.who)}`, x.a, [`${x.q}${E(x.unit)} × ¥${yen(x.price)}`, x.ids.length ? `<span class="bn-sub">${E(x.ids.join('、'))}</span>` : ''])).join('') : '<div class="bn-none">この年の超音波検査代はありません</div>';
+    if(k === 'calf') return !bonusCalves ? `<div class="bn-none">${E(bonusCalvesErr || '読み込み中…')}</div>` : R.calf.list.length ? byDate(R.calf.list).map(x => card(`${E(md(x.d))}　<b>${E(x.tag || '耳標なし')}</b>　${E(x.sex)}${x.breed ? '・' + E(x.breed) : ''}`, x.a, [
+      x.donor || x.sire ? `${E(x.donor)}×${E(x.sire)}` : '', [x.nid ? `識別 ${E(x.nid)}` : '', x.dam ? `受卵牛 ${E(x.dam)}` : ''].filter(Boolean).join('　'),
+      x.no ? `<span class="bn-sub">胚番号 ${E(x.no)}</span>` : '', x.dead ? `<span class="bn-sub">その後死亡（${E(x.dead)}）</span>` : ''])).join('') + (R.calf.still ? `<div class="bn-none">死産 ${R.calf.still}頭は数えていません</div>` : '') : '<div class="bn-none">この年に生まれたETの子牛はいません</div>';
+    return '';
+  };
   box.innerHTML = `
     <div class="bonus-head"><h3>🎁 ボーナス（${Y}年1〜12月）</h3>
       <select onchange="window._bonusYear=+this.value;renderBonus()">${[...years].sort((a, b) => b - a).map(y => `<option value="${y}" ${y === Y ? 'selected' : ''}>${y}年</option>`).join('')}</select></div>
     <div class="bonus-total">¥${yen(R.total)}</div>
     <table class="bonus-rows">
-      ${row('採卵', `${R.col.n}回・請求書の半額`, R.col.amt)}
-      ${row('移植料', `${R.et.n}回・1回 移植料−YTガン代¥${yen(BONUS.ytGun)}（受精卵代は入れない）`, R.et.amt)}
-      ${row('超音波検査代', `${R.us.n}頭・全額（妊娠鑑定・排卵確認など）`, R.us.amt)}
-      ${row('受精卵産仔', bonusCalves ? `${R.calf.n}頭・1頭¥${yen(BONUS.perCalf)}${R.calf.still ? `（死産${R.calf.still}頭は数えていません）` : ''}` : `<span style="color:#b45309;">${escapeHtml(bonusCalvesErr || '読み込み中…')}</span>`, R.calf.amt)}
+      ${row('col', '採卵', `${R.col.n}回・請求書の半額`, R.col.amt)}
+      ${row('et', '移植料', `${R.et.n}回・1回 移植料−YTガン代¥${yen(BONUS.ytGun)}（受精卵代は入れない）`, R.et.amt)}
+      ${row('us', '超音波検査代', `${R.us.n}頭・全額（妊娠鑑定・排卵確認など）`, R.us.amt)}
+      ${row('calf', '受精卵産仔', bonusCalves ? `${R.calf.n}頭・1頭¥${yen(BONUS.perCalf)}${R.calf.still ? `（死産${R.calf.still}頭は数えていません）` : ''}` : `<span style="color:#b45309;">${E(bonusCalvesErr || '読み込み中…')}</span>`, R.calf.amt)}
     </table>
-    <div class="bonus-note">金額は税込。請求書の日付が${Y}年1〜12月のものを数えています。産仔は繁殖管理で${Y}年に生まれたETの子牛（小原農場）です。</div>
-    <details><summary>内訳を見る</summary>
-      ${[['採卵', R.col.list], ['移植料', R.et.list], ['超音波検査代', R.us.list], ['受精卵産仔', R.calf.list]].map(([t, L]) => L.some(x => x.a) ? `<div style="font-weight:700;margin-top:8px;">${t}</div><table class="bonus-det">${det(L)}</table>` : '').join('')}
-    </details>`;
+    <div class="bonus-note">金額は税抜。請求書の日付が${Y}年1〜12月のものを数えています。産仔は繁殖管理で${Y}年に生まれたETの子牛（小原農場）です。各行を押すと1件ずつの中身が出ます。</div>`;
 }
 window.renderBonus = renderBonus;
 
