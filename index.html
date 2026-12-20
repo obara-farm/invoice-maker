@@ -286,6 +286,7 @@
   .bn-sub{font-size:11.5px;color:var(--ink-soft);}
   .bn-tag{display:inline-block;font-size:11px;padding:0 6px;margin-left:6px;border-radius:9px;border:1px solid currentColor;}
   .bn-tag.ok{color:#2f7a3a;} .bn-tag.ng{color:#666;}
+  .bn-warn{display:inline-block;color:#9a3412;font-weight:700;font-size:12px;}
   .bn-none{font-size:12px;color:var(--ink-soft);padding:6px 0;}
   .bonus-box details{margin-top:8px;font-size:12.5px;}
   .bonus-box details summary{cursor:pointer;color:var(--ink-soft);}
@@ -2212,13 +2213,23 @@ function bonusCalc(year){
       const eggs = items.filter(it => /^受精卵（/.test(nm(it))).map(it => {
         const m = nm(it), sb = subs(it);
         return { work: it.date || '', kind: (m.match(/新鮮胚|凍結胚|培養胚（試験卵）|培養胚/) || [''])[0], rank: (m.match(/[ABＡＢ]ランク/) || [''])[0],
-          preg: (m.match(/受胎[○〇×✕]/) || [''])[0], dame: /ダメもと/.test(m), qty: Number(it.qty) || 0,
+          preg: (m.match(/受胎[○〇×✕]/) || [''])[0], dame: /ダメもと/.test(m), trial: /試験卵/.test(m), qty: Number(it.qty) || 0,
           pair: (sb.find(l => /^ドナー：/.test(l) || (/×/.test(l) && !/^(胚番号|移植牛)：/.test(l))) || (m.match(/([^\s\u3000（）=＝]+)[\s\u3000]*[×✕][\s\u3000]*([^\s\u3000（）]+)/) || [''])[0]).replace(/^ドナー：/, '').replace(/[\s\u3000]*種雄牛：/, '×').replace(/^.*?[ABＡＢ]ランク[\s\u3000]*/, ''),
           no: ((sb.find(l => /^胚番号：/.test(l)) || '').replace(/^胚番号：/, '')), cow: ((sb.find(l => /^移植牛：/.test(l)) || '').replace(/^移植牛：/, '')) };
       });
       const loose = etLines.flatMap(it => subs(it).map(l => (l.match(/[0-9０-９]{10}/) || [])[0]).filter(Boolean));   // 移植料の行にだけ書いてある移植牛
-      R.et.n += n; R.et.amt += a;
-      R.et.list.push({ ...head, a, n, free, fees, eggs, loose, work: etLines.map(it => it.date).filter(Boolean)[0] || '' });
+      // ★ 12/20：受精卵の行から「移植料を取る回数」を数えて、移植料の回数とくらべる
+      //   試験卵・ダメもとで受胎×の胚は移植料なし。同じ牛に入れた胚（2卵移植）は1回、移植牛が書いていない行は個数で数える
+      let expect = null;
+      if(eggs.length){
+        const byCow = {}; let noCow = 0;
+        eggs.forEach(g => { const pay = !((g.trial || g.dame) && /[×✕]/.test(g.preg));
+          if(g.cow){ byCow[g.cow] = byCow[g.cow] || pay; } else if(pay) noCow += g.qty || 1; });
+        expect = Object.values(byCow).filter(Boolean).length + noCow;
+      }
+      const warn = expect !== null && expect !== n;
+      R.et.n += n; R.et.amt += a; if(warn) R.et.warn = (R.et.warn || 0) + 1;
+      R.et.list.push({ ...head, a, n, free, fees, eggs, loose, expect, warn, work: etLines.map(it => it.date).filter(Boolean)[0] || '' });
     }
     items.forEach(it => {
       if(!BONUS_US_RE.test(nm(it))) return;
@@ -2266,6 +2277,7 @@ function renderBonus(){
       `No.${E(x.no)}　請求額（税抜）¥${yen(x.base)}${x.base !== x.tot ? `（移植料・超音波を除く）` : ''} の半額`])).join('') : '<div class="bn-none">この年の採卵の請求書はありません</div>';
     if(k === 'et') return R.et.list.length ? byDate(R.et.list).map(x => card(`${E(md(x.work || x.d))}　<b>${E(x.who)}</b>　No.${E(x.no)}`, x.a, [
       `移植料 ${E(x.fees.join('、') || '0回')}${x.free ? `　（移植料なし ${x.free}回）` : ''}`,
+      x.warn ? `<span class="bn-warn">⚠ 合いません：移植料 ${x.n}回／受精卵の行から数えると ${x.expect}回。試験卵・ダメもとで受胎×の胚は移植料なしです。請求書を見直してください</span>` : '',
       ...x.eggs.map(g => `<span class="bn-egg">${g.work ? E(md(g.work)) + '　' : ''}${E([g.kind, g.rank].filter(Boolean).join(' '))}${g.qty > 1 ? ` ${g.qty}個` : ''}　${E(g.pair)}${g.dame ? '（ダメもと）' : ''}${tag(g.preg)}${g.no ? `<br><span class="bn-sub">胚番号 ${E(g.no)}</span>` : ''}${g.cow ? `<br><span class="bn-sub">移植牛 ${E(g.cow)}</span>` : ''}</span>`),
       x.loose.length ? `<span class="bn-sub">移植牛 ${E(x.loose.join('、'))}</span>` : '', !x.eggs.length && !x.loose.length ? '<span class="bn-sub">（この請求書には受精卵の行がありません）</span>' : ''])).join('') : '<div class="bn-none">この年の移植料の請求はありません</div>';
     if(k === 'us') return R.us.list.length ? byDate(R.us.list).map(x => card(`${E(md(x.work || x.d))}　<b>${E(x.what)}</b>　${E(x.who)}`, x.a, [`${x.q}${E(x.unit)} × ¥${yen(x.price)}`, x.ids.length ? `<span class="bn-sub">${E(x.ids.join('、'))}</span>` : ''])).join('') : '<div class="bn-none">この年の超音波検査代はありません</div>';
@@ -2280,7 +2292,7 @@ function renderBonus(){
     <div class="bonus-total">¥${yen(R.total)}</div>
     <table class="bonus-rows">
       ${row('col', '採卵', `${R.col.n}回・請求書の半額`, R.col.amt)}
-      ${row('et', '移植料', `${R.et.n}回・1回 移植料−YTガン代¥${yen(BONUS.ytGun)}（受精卵代は入れない）`, R.et.amt)}
+      ${row('et', '移植料', `${R.et.n}回・1回 移植料−YTガン代¥${yen(BONUS.ytGun)}（受精卵代は入れない）${R.et.warn ? `<br><span class="bn-warn">⚠ 回数が合わない請求書が${R.et.warn}枚あります（押して中身を見てください）</span>` : ''}`, R.et.amt)}
       ${row('us', '超音波検査代', `${R.us.n}頭・全額（妊娠鑑定・排卵確認など）`, R.us.amt)}
       ${row('calf', '受精卵産仔', bonusCalves ? `${R.calf.n}頭・1頭¥${yen(BONUS.perCalf)}${R.calf.still ? `（死産${R.calf.still}頭は数えていません）` : ''}` : `<span style="color:#b45309;">${E(bonusCalvesErr || '読み込み中…')}</span>`, R.calf.amt)}
     </table>
