@@ -291,6 +291,8 @@
   .bn-paid.on{border-color:#2f7a3a;color:#2f7a3a;font-weight:700;}
   .bn-sw{display:flex;gap:8px;align-items:center;font-size:13px;margin:0 0 8px;cursor:pointer;}
   .bn-sw input{width:18px;height:18px;flex:0 0 auto;}
+  .bn-printonly{display:none;font-size:11.5px;color:var(--ink-soft);margin:2px 0 6px;}
+  .bn-print{font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:5px;background:#fff;cursor:pointer;}
   .bn-none{font-size:12px;color:var(--ink-soft);padding:6px 0;}
   .bonus-box details{margin-top:8px;font-size:12.5px;}
   .bonus-box details summary{cursor:pointer;color:var(--ink-soft);}
@@ -323,6 +325,16 @@
     table.items col:last-child{width:0 !important;}
     table.items select{appearance:none;-webkit-appearance:none;background:none;}
     table.items thead th:last-child{display:none;}
+    /* ★ 12/20：ボーナスの欄だけを印刷（開いている中身はそのまま） */
+    body.printing-bonus .sheet,body.printing-bonus .toolbar,body.printing-bonus .edit-banner,body.printing-bonus .pricelist-panel,body.printing-bonus .history:not(#statsPanel){display:none !important;}
+    body.printing-bonus #statsPanel{display:block !important;border:none;padding:0;margin:0;box-shadow:none;}
+    body.printing-bonus #statsPanel > *:not(#bonusBox){display:none !important;}
+    body.printing-bonus #bonusBox{border:none;padding:0;margin:0;}
+    body.printing-bonus .bn-noprint,body.printing-bonus .bn-hint{display:none !important;}
+    body.printing-bonus .bn-printonly{display:block !important;}
+    body.printing-bonus .bn-card{break-inside:avoid;page-break-inside:avoid;background:#fff;}
+    body.printing-bonus .bn-paid{border:none;padding:0;background:none;}
+    body.printing-bonus .bonus-rows tr{break-inside:avoid;}
     body.printing-pricelist .sheet,
     body.printing-pricelist .toolbar,
     body.printing-pricelist .history,
@@ -2273,7 +2285,7 @@ function renderBonus(){
   const Y = window._bonusYear, R = bonusCalc(Y), E = escapeHtml;
   const md = d => { d = String(d || ''); const m = d.match(/^\d{4}-(\d{2})-(\d{2})/); if(m) return `${+m[1]}/${+m[2]}`; const w = d.match(/^R\d+\/(\d+)\/(\d+)/); return w ? `${w[1]}/${w[2]}` : d; };
   const open = window._bonusOpen || (window._bonusOpen = {});
-  const row = (k, label, how, amt) => `<tr onclick="window._bonusOpen['${k}']=!window._bonusOpen['${k}'];renderBonus()" style="cursor:pointer;"><td>${label} <span style="color:var(--ink-soft);font-size:12px;">${open[k] ? '▾ 閉じる' : '▸ 中身'}</span><span class="how">${how}</span></td><td class="num">¥${yen(amt)}</td></tr>${open[k] ? `<tr><td colspan="2" style="border-top:none;padding:0 0 8px;">${body(k)}</td></tr>` : ''}`;
+  const row = (k, label, how, amt) => `<tr onclick="window._bonusOpen['${k}']=!window._bonusOpen['${k}'];renderBonus()" style="cursor:pointer;"><td>${label} <span class="bn-hint" style="color:var(--ink-soft);font-size:12px;">${open[k] ? '▾ 閉じる' : '▸ 中身'}</span><span class="how">${how}</span></td><td class="num">¥${yen(amt)}</td></tr>${open[k] ? `<tr><td colspan="2" style="border-top:none;padding:0 0 8px;">${body(k)}</td></tr>` : ''}`;
   const card = (top, amt, lines, x) => `<div class="bn-card"><div class="bn-top"><span>${top}</span><b>¥${yen(amt)}</b></div>${lines.filter(Boolean).map(l => `<div class="bn-line">${l}</div>`).join('')}${x ? `<div class="bn-line" style="text-align:right;">${paidBtn(x)}</div>` : ''}</div>`;
   const tag = t => t ? `<span class="bn-tag ${/[○〇]/.test(t) ? 'ok' : 'ng'}">${E(t)}</span>` : '';
   // ★ 12/20：作業した日（採卵日・移植日・検査日）の順に並べる。和暦（R8/6/2）も西暦にそろえてくらべる
@@ -2297,18 +2309,27 @@ function renderBonus(){
   };
   box.innerHTML = `
     <div class="bonus-head"><h3>🎁 ボーナス（${Y}年1〜12月）</h3>
-      <select onchange="window._bonusYear=+this.value;renderBonus()">${[...years].sort((a, b) => b - a).map(y => `<option value="${y}" ${y === Y ? 'selected' : ''}>${y}年</option>`).join('')}</select></div>
+      <span class="bn-noprint" style="display:flex;gap:6px;align-items:center;"><button type="button" class="bn-print" onclick="bonusPrint()">🖨 印刷</button><select onchange="window._bonusYear=+this.value;renderBonus()">${[...years].sort((a, b) => b - a).map(y => `<option value="${y}" ${y === Y ? 'selected' : ''}>${y}年</option>`).join('')}</select></span></div>
+    <div class="bn-printonly">${(() => { const t = new Date(); return `${t.getFullYear()}年${t.getMonth() + 1}月${t.getDate()}日 印刷`; })()}${window._bonusPaidOnly ? `・まだ振り込まれていない請求書${R.unpaid ? R.unpaid + '枚' : ''}を除いた金額` : ''}</div>
     <div class="bonus-total">¥${yen(R.total)}</div>
-    <label class="bn-sw"><input type="checkbox" ${window._bonusPaidOnly ? 'checked' : ''} onchange="window._bonusPaidOnly=this.checked;try{localStorage.setItem('bonusPaidOnly',this.checked?'1':'')}catch(e){};renderBonus()"> まだ振り込まれていない請求書を除く${window._bonusPaidOnly && R.unpaid ? `（${R.unpaid}枚を除いています）` : ''}</label>
+    <label class="bn-sw bn-noprint"><input type="checkbox" ${window._bonusPaidOnly ? 'checked' : ''} onchange="window._bonusPaidOnly=this.checked;try{localStorage.setItem('bonusPaidOnly',this.checked?'1':'')}catch(e){};renderBonus()"> まだ振り込まれていない請求書を除く${window._bonusPaidOnly && R.unpaid ? `（${R.unpaid}枚を除いています）` : ''}</label>
     <table class="bonus-rows">
       ${row('col', '採卵', `${R.col.n}回・請求書の半額`, R.col.amt)}
       ${row('et', '移植料', `${R.et.n}回・1回 移植料−YTガン代¥${yen(BONUS.ytGun)}（受精卵代は入れない）${R.et.warn ? `<br><span class="bn-warn">⚠ 回数が合わない請求書が${R.et.warn}枚あります（押して中身を見てください）</span>` : ''}`, R.et.amt)}
       ${row('us', '超音波検査代', `${R.us.n}頭・全額（妊娠鑑定・排卵確認など）`, R.us.amt)}
       ${row('calf', '受精卵産仔', bonusCalves ? `${R.calf.n}頭・1頭¥${yen(BONUS.perCalf)}${R.calf.still ? `（死産${R.calf.still}頭は数えていません）` : ''}` : `<span style="color:#b45309;">${E(bonusCalvesErr || '読み込み中…')}</span>`, R.calf.amt)}
     </table>
-    <div class="bonus-note">金額は税抜。請求書の日付が${Y}年1〜12月のものを数えています。産仔は繁殖管理で${Y}年に生まれたETの子牛（小原農場）です。各行を押すと1件ずつの中身が出ます。</div>`;
+    <div class="bonus-note">金額は税抜。請求書の日付が${Y}年1〜12月のものを数えています。産仔は繁殖管理で${Y}年に生まれたETの子牛（小原農場）です。<span class="bn-hint">各行を押すと1件ずつの中身が出ます。</span></div>`;
 }
 window.renderBonus = renderBonus;
+// ★ 12/20：ボーナスの欄を、開いている中身ごとそのまま印刷する
+window.bonusPrint = () => {
+  document.body.classList.add('printing-bonus');
+  const off = () => { document.body.classList.remove('printing-bonus'); window.removeEventListener('afterprint', off); };
+  window.addEventListener('afterprint', off);
+  window.print();
+  setTimeout(off, 60000);   // afterprint が来ない端末でも、1分後には元に戻す
+};
 // ★ 12/20：請求書の「入金済み」を付ける・外す（ボーナスの中身のカードから）
 window.bonusTogglePaid = async (id) => {
   const inv = (store.invoices || []).find(x => x.id === id); if(!inv) return;
