@@ -287,6 +287,10 @@
   .bn-tag{display:inline-block;font-size:11px;padding:0 6px;margin-left:6px;border-radius:9px;border:1px solid currentColor;}
   .bn-tag.ok{color:#2f7a3a;} .bn-tag.ng{color:#666;}
   .bn-warn{display:inline-block;color:#9a3412;font-weight:700;font-size:12px;}
+  .bn-paid{font-size:12px;padding:4px 10px;border-radius:14px;border:1px solid var(--line);background:#fff;color:var(--ink-soft);cursor:pointer;}
+  .bn-paid.on{border-color:#2f7a3a;color:#2f7a3a;font-weight:700;}
+  .bn-sw{display:flex;gap:8px;align-items:center;font-size:13px;margin:0 0 8px;cursor:pointer;}
+  .bn-sw input{width:18px;height:18px;flex:0 0 auto;}
   .bn-none{font-size:12px;color:var(--ink-soft);padding:6px 0;}
   .bonus-box details{margin-top:8px;font-size:12.5px;}
   .bonus-box details summary{cursor:pointer;color:var(--ink-soft);}
@@ -1056,7 +1060,7 @@ async function saveCurrentInvoice(){
   const inv = collectCurrentInvoice();
   store.invoices = store.invoices || [];
   const existingIdx = store.invoices.findIndex(x => x.id === inv.id);
-  if(existingIdx >= 0){ store.invoices[existingIdx] = inv; }
+  if(existingIdx >= 0){ const old = store.invoices[existingIdx]; if(old && old.paidAt && !inv.paidAt) inv.paidAt = old.paidAt; store.invoices[existingIdx] = inv; }   // ★ 12/20：編集して保存しても「入金済み」は消さない
   else { store.invoices.unshift(inv); }
   store.issuerProfile = { name: inv.issuerName, regNo: inv.issuerRegNo, zip: inv.issuerZip, addr: inv.issuerAddr, tel: inv.issuerTel };
   store.bankInfo = inv.bankInfo;
@@ -2185,6 +2189,7 @@ function renderStats(){
 //  超音波検査代（妊娠鑑定・排卵確認など）：全額
 //  受精卵産仔：繁殖管理の子牛の記録で、ETの子が生まれた頭数 × 10,000円（死産は数えない）
 const BONUS = { ytGun: 2000, perCalf: 10000 };
+try { window._bonusPaidOnly = localStorage.getItem('bonusPaidOnly') === '1'; } catch(e) {}   // 「除く」のチェックは次に開いたときも残す
 const BONUS_COL_RE = /過剰排卵|還流回収|検卵|胚凍結|凍結処理|新鮮胚処理/;
 const BONUS_ET_RE = /移植料/;
 const BONUS_US_RE = /超音波/;
@@ -2201,7 +2206,8 @@ function bonusCalc(year){
   (store.invoices || []).filter(inv => String(inv.invDate || '').slice(0, 4) === y).forEach(inv => {
     const items = (inv.items || []).filter(it => it && it.name);
     const lineIn = it => taxIn((Number(it.qty) || 0) * (Number(it.price) || 0), it);
-    const head = { d: inv.invDate, no: inv.invNo || '', who: inv.clientName || '' };
+    const head = { d: inv.invDate, no: inv.invNo || '', who: inv.clientName || '', id: inv.id, paid: inv.paidAt || '' };
+    if(window._bonusPaidOnly && !inv.paidAt) { R.unpaid = (R.unpaid || 0) + 1; return; }   // ★ 12/20：まだ振り込まれていない請求書を除く
     let other = 0;
     // 移植：この請求書の移植料の行と、受精卵の行（どの牛にどの胚を入れたか）
     const etLines = items.filter(it => BONUS_ET_RE.test(nm(it)) && !/^受精卵（/.test(nm(it)));
@@ -2268,19 +2274,22 @@ function renderBonus(){
   const md = d => { d = String(d || ''); const m = d.match(/^\d{4}-(\d{2})-(\d{2})/); if(m) return `${+m[1]}/${+m[2]}`; const w = d.match(/^R\d+\/(\d+)\/(\d+)/); return w ? `${w[1]}/${w[2]}` : d; };
   const open = window._bonusOpen || (window._bonusOpen = {});
   const row = (k, label, how, amt) => `<tr onclick="window._bonusOpen['${k}']=!window._bonusOpen['${k}'];renderBonus()" style="cursor:pointer;"><td>${label} <span style="color:var(--ink-soft);font-size:12px;">${open[k] ? '▾ 閉じる' : '▸ 中身'}</span><span class="how">${how}</span></td><td class="num">¥${yen(amt)}</td></tr>${open[k] ? `<tr><td colspan="2" style="border-top:none;padding:0 0 8px;">${body(k)}</td></tr>` : ''}`;
-  const card = (top, amt, lines) => `<div class="bn-card"><div class="bn-top"><span>${top}</span><b>¥${yen(amt)}</b></div>${lines.filter(Boolean).map(l => `<div class="bn-line">${l}</div>`).join('')}</div>`;
+  const card = (top, amt, lines, x) => `<div class="bn-card"><div class="bn-top"><span>${top}</span><b>¥${yen(amt)}</b></div>${lines.filter(Boolean).map(l => `<div class="bn-line">${l}</div>`).join('')}${x ? `<div class="bn-line" style="text-align:right;">${paidBtn(x)}</div>` : ''}</div>`;
   const tag = t => t ? `<span class="bn-tag ${/[○〇]/.test(t) ? 'ok' : 'ng'}">${E(t)}</span>` : '';
-  const byDate = L => L.slice().sort((a, b) => String(a.d).localeCompare(String(b.d)));
+  // ★ 12/20：作業した日（採卵日・移植日・検査日）の順に並べる。和暦（R8/6/2）も西暦にそろえてくらべる
+  const iso = d => { d = String(d || ''); const w = d.match(/^R(\d+)\/(\d+)\/(\d+)/); return w ? `${2018 + +w[1]}-${String(w[2]).padStart(2, '0')}-${String(w[3]).padStart(2, '0')}` : d.slice(0, 10); };
+  const byDate = L => L.slice().sort((a, b) => iso(a.work || a.d).localeCompare(iso(b.work || b.d)) || String(a.no || '').localeCompare(String(b.no || '')));
+  const paidBtn = x => x.id ? `<button type="button" class="bn-paid ${x.paid ? 'on' : ''}" onclick="event.stopPropagation();bonusTogglePaid('${E(x.id)}')">${x.paid ? '✓ 入金済み' : 'まだ入金なし'}</button>` : '';
   const body = k => {
     if(k === 'col') return R.col.list.length ? byDate(R.col.list).map(x => card(`${E(md(x.work || x.d))}　<b>${E(x.donor || '（ドナー不明）')}</b>　${E(x.who)}`, x.a, [
       [x.rec ? `回収${E(x.rec)}個` : '', x.frz ? `凍結${x.frz}個` : '', x.fresh ? `新鮮胚${x.fresh}個` : ''].filter(Boolean).join('・'),
-      `No.${E(x.no)}　請求額（税抜）¥${yen(x.base)}${x.base !== x.tot ? `（移植料・超音波を除く）` : ''} の半額`])).join('') : '<div class="bn-none">この年の採卵の請求書はありません</div>';
+      `No.${E(x.no)}　請求額（税抜）¥${yen(x.base)}${x.base !== x.tot ? `（移植料・超音波を除く）` : ''} の半額`], x)).join('') : '<div class="bn-none">この年の採卵の請求書はありません</div>';
     if(k === 'et') return R.et.list.length ? byDate(R.et.list).map(x => card(`${E(md(x.work || x.d))}　<b>${E(x.who)}</b>　No.${E(x.no)}`, x.a, [
       `移植料 ${E(x.fees.join('、') || '0回')}${x.free ? `　（移植料なし ${x.free}回）` : ''}`,
       x.warn ? `<span class="bn-warn">⚠ 合いません：移植料 ${x.n}回／受精卵の行から数えると ${x.expect}回。試験卵・ダメもとで受胎×の胚は移植料なしです。請求書を見直してください</span>` : '',
       ...x.eggs.map(g => `<span class="bn-egg">${g.work ? E(md(g.work)) + '　' : ''}${E([g.kind, g.rank].filter(Boolean).join(' '))}${g.qty > 1 ? ` ${g.qty}個` : ''}　${E(g.pair)}${g.dame ? '（ダメもと）' : ''}${tag(g.preg)}${g.no ? `<br><span class="bn-sub">胚番号 ${E(g.no)}</span>` : ''}${g.cow ? `<br><span class="bn-sub">移植牛 ${E(g.cow)}</span>` : ''}</span>`),
-      x.loose.length ? `<span class="bn-sub">移植牛 ${E(x.loose.join('、'))}</span>` : '', !x.eggs.length && !x.loose.length ? '<span class="bn-sub">（この請求書には受精卵の行がありません）</span>' : ''])).join('') : '<div class="bn-none">この年の移植料の請求はありません</div>';
-    if(k === 'us') return R.us.list.length ? byDate(R.us.list).map(x => card(`${E(md(x.work || x.d))}　<b>${E(x.what)}</b>　${E(x.who)}`, x.a, [`${x.q}${E(x.unit)} × ¥${yen(x.price)}`, x.ids.length ? `<span class="bn-sub">${E(x.ids.join('、'))}</span>` : ''])).join('') : '<div class="bn-none">この年の超音波検査代はありません</div>';
+      x.loose.length ? `<span class="bn-sub">移植牛 ${E(x.loose.join('、'))}</span>` : '', !x.eggs.length && !x.loose.length ? '<span class="bn-sub">（この請求書には受精卵の行がありません）</span>' : ''], x)).join('') : '<div class="bn-none">この年の移植料の請求はありません</div>';
+    if(k === 'us') return R.us.list.length ? byDate(R.us.list).map(x => card(`${E(md(x.work || x.d))}　<b>${E(x.what)}</b>　${E(x.who)}`, x.a, [`${x.q}${E(x.unit)} × ¥${yen(x.price)}`, `<span class="bn-sub">No.${E(x.no)}</span>`, x.ids.length ? `<span class="bn-sub">${E(x.ids.join('、'))}</span>` : ''], x)).join('') : '<div class="bn-none">この年の超音波検査代はありません</div>';
     if(k === 'calf') return !bonusCalves ? `<div class="bn-none">${E(bonusCalvesErr || '読み込み中…')}</div>` : R.calf.list.length ? byDate(R.calf.list).map(x => card(`${E(md(x.d))}　<b>${E(x.tag || '耳標なし')}</b>　${E(x.sex)}${x.breed ? '・' + E(x.breed) : ''}`, x.a, [
       x.donor || x.sire ? `${E(x.donor)}×${E(x.sire)}` : '', [x.nid ? `識別 ${E(x.nid)}` : '', x.dam ? `受卵牛 ${E(x.dam)}` : ''].filter(Boolean).join('　'),
       x.no ? `<span class="bn-sub">胚番号 ${E(x.no)}</span>` : '', x.dead ? `<span class="bn-sub">その後死亡（${E(x.dead)}）</span>` : ''])).join('') + (R.calf.still ? `<div class="bn-none">死産 ${R.calf.still}頭は数えていません</div>` : '') : '<div class="bn-none">この年に生まれたETの子牛はいません</div>';
@@ -2290,6 +2299,7 @@ function renderBonus(){
     <div class="bonus-head"><h3>🎁 ボーナス（${Y}年1〜12月）</h3>
       <select onchange="window._bonusYear=+this.value;renderBonus()">${[...years].sort((a, b) => b - a).map(y => `<option value="${y}" ${y === Y ? 'selected' : ''}>${y}年</option>`).join('')}</select></div>
     <div class="bonus-total">¥${yen(R.total)}</div>
+    <label class="bn-sw"><input type="checkbox" ${window._bonusPaidOnly ? 'checked' : ''} onchange="window._bonusPaidOnly=this.checked;try{localStorage.setItem('bonusPaidOnly',this.checked?'1':'')}catch(e){};renderBonus()"> まだ振り込まれていない請求書を除く${window._bonusPaidOnly && R.unpaid ? `（${R.unpaid}枚を除いています）` : ''}</label>
     <table class="bonus-rows">
       ${row('col', '採卵', `${R.col.n}回・請求書の半額`, R.col.amt)}
       ${row('et', '移植料', `${R.et.n}回・1回 移植料−YTガン代¥${yen(BONUS.ytGun)}（受精卵代は入れない）${R.et.warn ? `<br><span class="bn-warn">⚠ 回数が合わない請求書が${R.et.warn}枚あります（押して中身を見てください）</span>` : ''}`, R.et.amt)}
@@ -2299,6 +2309,12 @@ function renderBonus(){
     <div class="bonus-note">金額は税抜。請求書の日付が${Y}年1〜12月のものを数えています。産仔は繁殖管理で${Y}年に生まれたETの子牛（小原農場）です。各行を押すと1件ずつの中身が出ます。</div>`;
 }
 window.renderBonus = renderBonus;
+// ★ 12/20：請求書の「入金済み」を付ける・外す（ボーナスの中身のカードから）
+window.bonusTogglePaid = async (id) => {
+  const inv = (store.invoices || []).find(x => x.id === id); if(!inv) return;
+  if(inv.paidAt) delete inv.paidAt; else { const t = new Date(); inv.paidAt = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; }
+  renderBonus(); try { await persistStore(); } catch(e) {}
+};
 
 function renderStatsTable(elId, map, emptyMsg){
   const rows = Object.entries(map).sort((a,b)=>b[1].amount-a[1].amount);
